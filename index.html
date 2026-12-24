@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Diesel Fangs Trucking — ETS 2 & TruckersMP VTC</title>
+  <style>
+    :root {
+      --bg: #070a0f;
+      --surface: #0e131b;
+      --surface-2: #141c28;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #16a34a;
+      --green-bright: #22c55e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 32px 20px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    h1 { font-size: 2rem; margin-bottom: 6px; }
+    .sub { color: var(--muted); margin-bottom: 24px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .meta { color: var(--muted); font-size: 0.92rem; }
+    .link {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.88rem;
+      word-break: break-all;
+    }
+    .link:hover { text-decoration: underline; }
+    .actions {
+      margin-top: auto;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 6px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.88rem;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn.primary { background: #0284c7; border-color: var(--accent); color: #fff; }
+    .btn.green { background: var(--green); border-color: var(--green-bright); color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Diesel Fangs Trucking</h1>
+    <p class="sub">Upcoming Convoys (Synced from Google Sheets)</p>
+    <div id="convoyGrid" class="grid">Loading convoys...</div>
+  </div>
+
+  <script>
+    const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSYmg9-1U8jaa-BVlovl4bt1vcaaSe223MqwLizUYNfG8iemr1oSH5DcrBGDZEppOV2QEUerYxiEXpG/pub?gid=1010747370&single=true&output=csv";
+    const rsvp = new Set();
+    let CONVOYS = [];
+
+    function parseCsvRows(text) {
+      const rows = [];
+      let row = [], cur = "", inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i], next = text[i + 1];
+        if (ch === '"' && inQuotes && next === '"') { cur += '"'; i++; }
+        else if (ch === '"') { inQuotes = !inQuotes; }
+        else if (ch === "," && !inQuotes) { row.push(cur.trim()); cur = ""; }
+        else if ((ch === "\n" || ch === "\r") && !inQuotes) {
+          if (ch === "\r" && next === "\n") i++;
+          row.push(cur.trim());
+          if (row.some(Boolean)) rows.push(row);
+          row = []; cur = "";
+        } else { cur += ch; }
+      }
+      if (cur.length || row.length) { row.push(cur.trim()); rows.push(row); }
+      return rows;
+    }
+
+    function buildEventUrl(eventId, rawLink) {
+      const link = (rawLink || "").trim();
+      if (/^https?:\/\//i.test(link)) return link;
+      const id = (eventId || "").replace(/\D/g, "");
+      return id ? `https://truckersmp.com/events/${id}` : "";
+    }
+
+    function toggleRsvp(id) {
+      if (rsvp.has(id)) rsvp.delete(id);
+      else rsvp.add(id);
+      renderConvoyCards(CONVOYS);
+    }
+
+    function renderConvoyCards(list) {
+      const el = document.getElementById("convoyGrid");
+      if (!el) return;
+      if (!list.length) {
+        el.innerHTML = `<div class="meta">No upcoming convoys found in sheet.</div>`;
+        return;
+      }
+      el.innerHTML = list.map(c => {
+        const joined = rsvp.has(c.id);
+        return `
+          <div class="card">
+            <strong>${c.name}</strong>
+            <div class="meta">${c.route} • ${c.server} • ${c.time}</div>
+            ${c.url ? `<a class="link" href="${c.url}" target="_blank" rel="noopener noreferrer">${c.url}</a>` : ""}
+            <div class="actions">
+              <button class="btn ${joined ? "green" : "primary"}" onclick="toggleRsvp('${c.id}')">${joined ? "✓ Going" : "RSVP"}</button>
+              ${c.url ? `<a class="btn" href="${c.url}" target="_blank" rel="noopener noreferrer">Open Event ↗</a>` : ""}
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function syncConvoysFromSheet() {
+      try {
+        const sep = SHEET_CSV_URL.includes("?") ? "&" : "?";
+        const res = await fetch(`${SHEET_CSV_URL}${sep}_t=${Date.now()}`, { cache: "no-store" });
+        const csv = await res.text();
+        const rows = parseCsvRows(csv);
+        if (rows.length < 2) {
+          renderConvoyCards([]);
+          return;
+        }
+
+        const headers = rows[0].map(h => h.toLowerCase());
+        const idx = (name) => headers.indexOf(name.toLowerCase());
+
+        CONVOYS = rows.slice(1).map(r => {
+          const date = (r[idx("event date")] || "").trim();
+          const rawLink = (r[idx("event links")] || "").trim();
+          const game = (r[idx("game")] || "ETS2").trim();
+          const dlc = (r[idx("dlc")] || "None").trim();
+          const slot = (r[idx("slot")] || "TBD").trim();
+          const eventId = (r[idx("event id")] || "").trim();
+          const status = (r[idx("status")] || "Available").trim();
+          const slotStatus = (r[idx("slot status")] || "").trim();
+          if (!date || date.toLowerCase().includes("dd.mm.yyyy") || !eventId) return null;
+
+          return {
+            id: eventId,
+            name: `Event #${eventId}`,
+            route: `Slot: ${slot || "TBD"} • DLC: ${dlc || "None"}`,
+            server: game || "ETS2",
+            time: `${date} • ${status}${slotStatus ? ` (${slotStatus})` : ""}`,
+            url: buildEventUrl(eventId, rawLink)
+          };
+        }).filter(Boolean);
+
+        renderConvoyCards(CONVOYS);
+      } catch (e) {
+        document.getElementById("convoyGrid").innerHTML =
+          `<div class="meta">Sheet could not be loaded locally (CORS/file://). Upload to GitHub Pages and press Ctrl+F5.</div>`;
+      }
+    }
+
+    syncConvoysFromSheet();
+  </script>
+</body>
+</html>
